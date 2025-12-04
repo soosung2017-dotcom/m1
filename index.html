@@ -1,0 +1,324 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>모바일 골프 머니 계산기 (라운딩용)</title>
+<style>
+body { font-family: Arial, sans-serif; background:#f5f5f5; margin:0; padding:10px; }
+h2 { text-align:center; margin-top:4px; }
+.card { background:#ffffff; border-radius:10px; padding:12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(0,0,0,0.08); }
+label { font-weight:bold; display:block; margin-top:8px; }
+input, select { width:100%; font-size:16px; padding:8px; margin-top:4px; box-sizing:border-box; }
+.name-input { margin-bottom:4px; }
+.row { display:flex; gap:8px; }
+.row > div { flex:1; }
+button { width:48%; padding:10px; font-size:16px; margin-top:10px; border:none; border-radius:6px; }
+.btn-main { background:#007bff; color:white; }
+.btn-reset { background:#e0e0e0; }
+.result-line { margin:4px 0; }
+.result-name { font-weight:bold; }
+.note { font-size:12px; color:#555; }
+</style>
+</head>
+<body>
+
+<h2>⛳ 모바일 골프 머니 계산기</h2>
+
+<div class="card">
+  <label>플레이어 수</label>
+  <select id="playerCount">
+    <option value="2">2명</option>
+    <option value="3">3명</option>
+    <option value="4" selected>4명</option>
+    <option value="5">5명</option>
+  </select>
+
+  <label>기본 타당 ($)</label>
+  <input id="rate" type="number" value="2">
+
+  <label>버디 ($)</label>
+  <input id="birdie" type="number" value="5">
+
+  <label>이글 ($)</label>
+  <input id="eagle" type="number" value="20">
+
+  <label>스킨 ($)</label>
+  <input id="skin" type="number" value="2">
+
+  <label>스킨 최대홀</label>
+  <input id="skinMax" type="number" value="3">
+
+  <label>스킨 배판</label>
+  <select id="skinCarry">
+    <option value="1" selected>ON</option>
+    <option value="0">OFF</option>
+  </select>
+</div>
+
+<div class="card" id="nameCard">
+  <h3>플레이어 이름</h3>
+  <div id="nameArea"></div>
+</div>
+
+<div class="card">
+  <h3>현재 홀 입력</h3>
+
+  <label>홀 번호</label>
+  <select id="holeSelect"></select>
+
+  <label>파 (Par)</label>
+  <input id="parInput" type="number" value="4">
+
+  <div id="strokeArea"></div>
+
+  <div class="row">
+    <button class="btn-main" onclick="saveHoleAndCalculate()">이 홀 저장 + 전체 계산</button>
+    <button class="btn-reset" onclick="resetAll()">전체 리셋</button>
+  </div>
+
+  <div class="note">
+    - 홀 번호와 각 플레이어 타수를 스크롤로 선택한 후, "이 홀 저장 + 전체 계산"을 누르면<br>
+      ➜ 지금까지 입력한 모든 홀 기준으로 <b>누적 금액</b>을 계산합니다.<br>
+    - 아직 플레이 안 한 홀은 그대로 비워두면 됩니다.
+  </div>
+</div>
+
+<div class="card">
+  <h3>누적 결과</h3>
+  <div id="totalResult">아직 저장된 홀이 없습니다.</div>
+</div>
+
+<script>
+let players = 4;
+const maxHoles = 18;
+let pars = new Array(maxHoles + 1).fill(4);
+let scores = [];  // [hole][player]
+let initialized = false;
+
+function initData() {
+  scores = Array.from({length: maxHoles + 1}, () => new Array(players).fill(0));
+  initialized = true;
+}
+
+function buildHoleOptions() {
+  const sel = document.getElementById("holeSelect");
+  sel.innerHTML = "";
+  for (let h = 1; h <= maxHoles; h++) {
+    const opt = document.createElement("option");
+    opt.value = h;
+    opt.textContent = h + " 홀";
+    sel.appendChild(opt);
+  }
+}
+
+function buildNameInputs() {
+  const area = document.getElementById("nameArea");
+  area.innerHTML = "";
+  for (let i = 0; i < players; i++) {
+    const div = document.createElement("div");
+    div.innerHTML = `<input class="name-input" id="name${i}" value="Player ${i+1}">`;
+    area.appendChild(div);
+  }
+}
+
+function buildStrokeInputs() {
+  const area = document.getElementById("strokeArea");
+  area.innerHTML = "";
+  for (let i = 0; i < players; i++) {
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = `<label>Player ${i+1} 타수</label>${buildStrokeSelectHtml(i)}`;
+    area.appendChild(wrapper);
+  }
+}
+
+function buildStrokeSelectHtml(idx) {
+  let html = `<select id="s${idx}">`;
+  html += `<option value="">-</option>`;
+  for (let v = 1; v <= 15; v++) {
+    html += `<option value="${v}">${v}</option>`;
+  }
+  html += `</select>`;
+  return html;
+}
+
+document.getElementById("playerCount").addEventListener("change", () => {
+  players = parseInt(document.getElementById("playerCount").value);
+  initData();
+  buildNameInputs();
+  buildStrokeInputs();
+  updateTotalResult();
+});
+
+function saveHoleAndCalculate() {
+  if (!initialized) initData();
+
+  const h = parseInt(document.getElementById("holeSelect").value);
+  const parVal = Number(document.getElementById("parInput").value) || 0;
+  pars[h] = parVal;
+
+  // 현재 홀의 스코어 저장
+  for (let i = 0; i < players; i++) {
+    const sel = document.getElementById("s" + i);
+    const val = sel.value === "" ? 0 : Number(sel.value);
+    scores[h][i] = val;
+  }
+
+  // 전체 누적 계산
+  calculateTotals();
+}
+
+function calculateTotals() {
+  const baseRate = Number(document.getElementById("rate").value) || 0;
+  const birdie = Number(document.getElementById("birdie").value) || 0;
+  const eagle = Number(document.getElementById("eagle").value) || 0;
+  const skin = Number(document.getElementById("skin").value) || 0;
+  const carryOn = document.getElementById("skinCarry").value === "1";
+  const maxPayout = Math.max(1, Number(document.getElementById("skinMax").value) || 1);
+
+  let totalMoney = new Array(players).fill(0);
+  let totalStrokes = new Array(players).fill(0);
+  let totalPar = 0;
+
+  let skinQueue = [];
+  let nextRateMult = 1;
+
+  for (let h = 1; h <= maxHoles; h++) {
+    const par = pars[h] || 0;
+    let holeScores = scores[h] || new Array(players).fill(0);
+
+    // 아직 스코어가 안 들어간 홀(0 포함)은 계산에서 제외
+    const positiveScores = holeScores.filter(v => v > 0);
+    if (positiveScores.length < players || par <= 0) {
+      continue;
+    }
+
+    // 유효한 홀만 여기서부터 계산
+    totalPar += par;
+
+    for (let i = 0; i < players; i++) {
+      if (holeScores[i] > 0) totalStrokes[i] += holeScores[i];
+    }
+
+    const rateMult = nextRateMult;
+    const holeRate = baseRate * rateMult;
+    let holeMoney = new Array(players).fill(0);
+
+    // 1) 타수 차이
+    for (let i = 0; i < players; i++) {
+      for (let j = i + 1; j < players; j++) {
+        const diff = holeScores[i] - holeScores[j];
+        if (diff > 0) {
+          holeMoney[i] -= diff * holeRate;
+          holeMoney[j] += diff * holeRate;
+        } else if (diff < 0) {
+          holeMoney[i] += Math.abs(diff) * holeRate;
+          holeMoney[j] -= Math.abs(diff) * holeRate;
+        }
+      }
+    }
+
+    // 2) 버디 / 이글
+    holeScores.forEach((s, i) => {
+      if (s > 0 && s <= par - 2) {
+        holeMoney[i] += eagle * (players - 1);
+        for (let j = 0; j < players; j++) if (j !== i) holeMoney[j] -= eagle;
+      } else if (s === par - 1) {
+        holeMoney[i] += birdie * (players - 1);
+        for (let j = 0; j < players; j++) if (j !== i) holeMoney[j] -= birdie;
+      }
+    });
+
+    // 3) 스킨
+    const min = Math.min(...holeScores);
+    const winCount = holeScores.filter(v => v === min).length;
+
+    if (winCount === 1 && min <= par) {
+      const winnerIdx = holeScores.indexOf(min);
+
+      if (carryOn) {
+        skinQueue.push(h);
+        const totalSkins = skinQueue.length;
+        const payable = Math.min(totalSkins, maxPayout);
+
+        if (payable > 0) {
+          holeMoney[winnerIdx] += skin * (players - 1) * payable;
+          for (let j = 0; j < players; j++) if (j !== winnerIdx) holeMoney[j] -= skin * payable;
+
+          // FIFO로 앞에서부터 payable개 제거
+          const paidHoles = skinQueue.slice(0, payable);
+          skinQueue = skinQueue.slice(payable);
+          // 모바일 버전은 색 표시 안 하고 금액에만 반영
+        }
+      } else {
+        holeMoney[winnerIdx] += skin * (players - 1);
+        for (let j = 0; j < players; j++) if (j !== winnerIdx) holeMoney[j] -= skin;
+      }
+    } else {
+      if (carryOn) {
+        skinQueue.push(h);
+      }
+    }
+
+    // 4) 이번 홀 금액을 누적
+    for (let i = 0; i < players; i++) {
+      totalMoney[i] += holeMoney[i];
+    }
+
+    // 5) 다음 홀 타당 배판 여부
+    let nextMult = 1;
+    const positiveScores2 = holeScores.filter(v => v > 0);
+    if (positiveScores2.length === players) {
+      const hasBirdieOrBetter = holeScores.some(s => s > 0 && s <= par - 1);
+      const hasTripleOrWorse = holeScores.some(s => s >= par + 3);
+      const allEqual = holeScores.every(s => s === holeScores[0] && s > 0);
+      if (hasBirdieOrBetter || hasTripleOrWorse || allEqual) nextMult = 2;
+    }
+    nextRateMult = nextMult;
+  }
+
+  // 출력
+  let html = "";
+  if (totalPar === 0) {
+    html = "아직 저장된 홀이 없습니다.";
+  } else {
+    html += `총 파: ${totalPar}<br>`;
+    for (let i = 0; i < players; i++) {
+      const nmEl = document.getElementById("name" + i);
+      const name = nmEl ? nmEl.value : ("Player " + (i+1));
+      html += `<div class="result-line"><span class="result-name">${name}</span> : $${totalMoney[i].toFixed(0)} / 총 타수 ${totalStrokes[i]}</div>`;
+    }
+  }
+  document.getElementById("totalResult").innerHTML = html;
+}
+
+function resetAll() {
+  players = parseInt(document.getElementById("playerCount").value);
+  pars = new Array(maxHoles + 1).fill(4);
+  initData();
+  buildNameInputs();
+  buildStrokeInputs();
+  document.getElementById("parInput").value = 4;
+  document.getElementById("holeSelect").value = "1";
+  updateTotalResult();
+}
+
+function updateTotalResult() {
+  document.getElementById("totalResult").innerHTML = "아직 저장된 홀이 없습니다.";
+}
+
+function init() {
+  players = parseInt(document.getElementById("playerCount").value);
+  initData();
+  buildHoleOptions();
+  buildNameInputs();
+  buildStrokeInputs();
+  updateTotalResult();
+}
+
+init();
+</script>
+
+</body>
+</html>
